@@ -1,0 +1,48 @@
+{
+  "name": "google-workspace-actions-mcp",
+  "version": "0.1.0",
+  "description": "Cross-agent Google Workspace MCP server for Gmail drafts/sends and append-only Docs writes",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "google-workspace-actions": "./dist/server/transports/stdio.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start:stdio": "node dist/server/transports/stdio.js",
+    "start:http": "node dist/server/transports/streamable-http.js",
+    "auth:google": "tsx src/cli/auth-google.ts",
+    "disconnect:google": "tsx src/cli/disconnect-google.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint src tests",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "keywords": [
+    "mcp",
+    "gmail",
+    "google-docs",
+    "google-workspace"
+  ],
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "jose": "^6.3.1",
+    "sanitize-html": "^2.19.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/sanitize-html": "^2.16.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.18",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}

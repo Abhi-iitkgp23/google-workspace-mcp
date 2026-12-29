@@ -1,0 +1,25 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+
+# OAuth client files and credentials
+client_secret*.json
+credentials.json
+oauth-client*.json
+token.json
+tokens.json
+
+# Local encrypted stores and SQLite databases
+.data/
+*.sqlite
+*.sqlite-journal
+*.db
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
