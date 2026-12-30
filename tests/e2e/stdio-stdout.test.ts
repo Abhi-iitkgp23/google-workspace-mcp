@@ -24,7 +24,7 @@ describe("stdio transport", () => {
   });
 
   it("lists tools over stdio and keeps diagnostics off stdout", async () => {
-    const child = spawn(process.execPath, ["dist/mcp/transports/stdio.js"], {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/mcp/transports/stdio.ts"], {
       env: {
         ...process.env,
         MCP_TRANSPORT: "stdio",
@@ -34,8 +34,9 @@ describe("stdio transport", () => {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
     child.stdout.on("data", (chunk) => stdoutChunks.push(Buffer.from(chunk)));
-    await delay(400);
+    child.stderr.on("data", (chunk) => stderrChunks.push(Buffer.from(chunk)));
     child.stdin.write(
       `${JSON.stringify({
         jsonrpc: "2.0",
@@ -48,10 +49,16 @@ describe("stdio transport", () => {
         },
       })}\n`,
     );
-    await waitFor(() => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":1'));
+    await waitFor(
+      () => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":1'),
+      () => Buffer.concat(stderrChunks).toString("utf8"),
+    );
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
-    await waitFor(() => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":2'));
+    await waitFor(
+      () => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":2'),
+      () => Buffer.concat(stderrChunks).toString("utf8"),
+    );
     child.kill();
     const stdout = Buffer.concat(stdoutChunks).toString("utf8");
     const messages = stdout
@@ -73,11 +80,20 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+async function waitFor(
+  predicate: () => boolean,
+  stderr: () => string = () => "",
+  timeoutMs = 8000,
+): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
     if (Date.now() - started > timeoutMs) {
-      throw new Error("Timed out waiting for stdio MCP response.");
+      const details = stderr().trim();
+      throw new Error(
+        details
+          ? `Timed out waiting for stdio MCP response. stderr: ${details}`
+          : "Timed out waiting for stdio MCP response.",
+      );
     }
     await delay(50);
   }
