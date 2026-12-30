@@ -12,6 +12,8 @@ credentials.json
 oauth-client*.json
 token.json
 tokens.json
+*.pem
+*.key
 
 # Local encrypted stores and SQLite databases
 .data/
@@ -19,7 +21,13 @@ tokens.json
 *.sqlite-journal
 *.db
 
-# OS / editor
-.DS_Store
-.idea/
+# Local editor / MCP client config with machine-specific paths
+.cursor/
 .vscode/
+.idea/
+
+# Vercel local project metadata
+.vercel
+
+# OS
+.DS_Store

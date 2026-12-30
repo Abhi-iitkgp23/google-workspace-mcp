@@ -1,14 +1,38 @@
 # Demo
 
-Use a dedicated test Google account and a test Google Doc. Do not use a production mailbox.
+This walkthrough checks the three actions with a real Google account.
 
-1. Configure `.env` and run `npm run auth:google`.
-2. Start the server over stdio or connect it from Cursor.
-3. Ask the agent to create a draft, then confirm the message appears in Gmail Drafts and was not sent.
-4. Ask the agent to send an email to a controlled test mailbox. Approve the exact recipients, subject, and body when prompted.
-5. Confirm the result includes a message id.
-6. Ask the agent to append a short note to the test document. Approve the document URL and exact text.
-7. Open the document and confirm the original text is unchanged and the new text appears at the end.
-8. Repeat the send or append with the same idempotency key and confirm the stored receipt is returned without a second write.
+Use a dedicated test account, a mailbox you control, and a Google Doc you can afford to edit.
 
-Live Google writes were not executed while building this repository because no test-account credentials were present in the workspace. Record the message id, document URL, host name, and host version here after the first successful run.
+## Local demo
+
+1. Copy `.env.example` to `.env`, fill in the Google values, and run `npm run auth:google`.
+2. Build with `npm run build`.
+3. Connect an MCP client to `dist/mcp/transports/stdio.js`.
+4. Ask the client to create a Gmail draft.
+5. Ask the client to send a test email to a controlled mailbox.
+6. Ask the client to append a short note to a test Google Doc.
+
+Confirm that:
+
+- The draft is still in Gmail and was not sent by the draft step
+- The sent message arrives
+- The original Doc text is still present, with the new note at the end
+
+## Public Vercel demo
+
+Use a dedicated demo Google account and a test Doc.
+
+| What | Address |
+|---|---|
+| Health | [https://google-workspace-mcp-pied.vercel.app/api/health](https://google-workspace-mcp-pied.vercel.app/api/health) |
+| MCP | `https://google-workspace-mcp-pied.vercel.app/api/mcp` |
+
+1. `GET /api/health` returns `{"status":"ok"}`.
+2. Unauthenticated `POST /api/mcp` returns `401`.
+3. An authenticated client can list the three tools.
+4. `gmail_create_draft` creates a draft and does not send it.
+5. `google_docs_append_content` appends to the test Doc and leaves existing text in place.
+6. `gmail_send_email` is rejected while `MCP_ENABLE_SEND=false`.
+
+Share `MCP_AUTH_TOKEN` out of band. Do not put it in the README, the project page, or client-side code.

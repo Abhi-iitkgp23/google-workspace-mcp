@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "google-workspace-mcp": {
+      "url": "https://google-workspace-mcp-pied.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_AUTH_TOKEN>"
+      }
+    }
+  }
+}

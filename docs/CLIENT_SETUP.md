@@ -1,65 +1,72 @@
 # Client setup
 
-The server binary does not change per host. Only connection configuration changes. Do not enable blanket auto-approve for write tools.
+The server itself does not change from one AI app to another. Only the connection settings change.
 
-A client is **unsupported** until both tool discovery and a real approved Gmail or Docs action have been tested. The matrix below records the current verification status for this repository.
+Build first:
 
-| Client/host | stdio | Streamable HTTP | Approval behavior | Status |
-|---|---:|---:|---|---|
-| Cursor | Required | Required | Form elicitation preferred; otherwise fail closed | Protocol tests passed locally. Live host action not yet recorded. |
-| Google Antigravity | Required | Required | Form elicitation / confirmation | Not yet recorded against a live host. |
-| Gemini CLI | Required | Required | Write confirmation | Not yet recorded against a live host. |
-| Claude Desktop / Claude Code | Where supported | Where supported | Permissions / confirmation | Not yet recorded against a live host. |
-| ChatGPT | Secure MCP Tunnel only, if used | Required | Custom MCP write approval | Not yet recorded. Local stdio is not directly reachable. |
+```bash
+npm run build
+```
 
 ## Cursor — local stdio
 
-`.cursor/mcp.json`:
+Copy [examples/mcp-client.json](../examples/mcp-client.json) into your Cursor MCP settings, and replace the path with the real folder on your computer.
 
 ```json
 {
   "mcpServers": {
-    "google-workspace-actions": {
+    "google-workspace-mcp": {
       "command": "node",
-      "args": ["/absolute/path/to/google-workspace-actions-mcp/dist/server/transports/stdio.js"],
+      "args": ["/absolute/path/to/google-workspace-mcp/dist/mcp/transports/stdio.js"],
       "env": {
-        "LOG_LEVEL": "info",
-        "GOOGLE_OAUTH_CLIENT_ID": "your-client-id.apps.googleusercontent.com",
-        "GOOGLE_OAUTH_CLIENT_SECRET": "your-client-secret",
-        "GOOGLE_OAUTH_REDIRECT_URI": "http://127.0.0.1:8765/oauth/callback",
-        "TOKEN_ENCRYPTION_KEY": "replace-with-64-hex-chars",
-        "REQUEST_STATE_KEY": "replace-with-at-least-32-character-secret"
+        "MCP_TRANSPORT": "stdio",
+        "LOG_LEVEL": "info"
       }
     }
   }
 }
 ```
 
-Keep write confirmation enabled. Connect Google first with `npm run auth:google`.
+Start the client from the project directory, or provide the same environment variables that `.env` would load.
 
-## Google Antigravity — local stdio
+Do not commit a local Cursor config that contains machine-specific paths or secrets.
 
-Use the same `command` / `args` / `env` shape in Antigravity's MCP configuration. Keep stdio logs on stderr.
+## Other MCP clients
 
-## Gemini CLI
+Use the same stdio command and arguments. For a remote client, run `MCP_TRANSPORT=http` behind HTTPS and connect to `/mcp`.
 
-Configure the server under the client's `mcpServers` setting. Do not assume Gemini CLI, Antigravity, and other Gemini apps share one config file.
+## Remote HTTP
 
-## Claude
+Railway and other long-lived HTTP hosts:
 
-Connect as a local stdio process or remote Streamable HTTP server using the method supported by Claude Desktop, Claude Code, or Claude.ai.
+```json
+{
+  "mcpServers": {
+    "google-workspace-mcp": {
+      "url": "https://<your-domain>/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_AUTH_TOKEN>"
+      }
+    }
+  }
+}
+```
 
-## ChatGPT
+Vercel:
 
-ChatGPT requires a reachable HTTPS Streamable HTTP endpoint or a supported Secure MCP Tunnel. Configure host authentication. Do not expose an unauthenticated `/mcp` endpoint.
+```json
+{
+  "mcpServers": {
+    "google-workspace-mcp": {
+      "url": "https://google-workspace-mcp-pied.vercel.app/api/mcp",
+      "headers": {
+        "Authorization": "Bearer <MCP_AUTH_TOKEN>"
+      }
+    }
+  }
+}
+```
 
-## Write capability matrix
+Keep `MCP_AUTH_TOKEN` in local client config. Do not commit it.
 
-| Host elicitation | Verified host tool gate | Google `/mcp/v1` elicitation possible | Send / append behavior |
-|---|---|---|---|
-| Yes | Optional | Yes | Preferred path |
-| No | Yes, documented | No | Official client-library fallback only after the verified host gate |
-| No | No | Any | Disable write tool, `CAPABILITY_UNAVAILABLE` |
-| Yes | Any | Google returns `MissingRequiredClientCapability` | Treat as capability gap; fallback only if verified and approved |
-
-This release does not implement `google-api-fallback/`. If elicitation is unavailable, writes fail closed.
+A remote HTTP example also lives in [examples/http-mcp-client.json](../examples/http-mcp-client.json).

@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { ALL_TOOL_NAMES, type ToolName } from "../types/contracts.js";
-import type { LogLevel } from "../observability/logger.js";
+import type { LogLevel } from "../logging/logger.js";
 
 export type TransportMode = "stdio" | "http";
 
@@ -9,32 +8,23 @@ export interface AppConfig {
   serverName: string;
   transport: TransportMode;
   logLevel: LogLevel;
-  enabledTools: ToolName[];
-  gmailMcpUrl: string;
-  docsMcpUrl: string;
-  googleOAuthClientId?: string;
-  googleOAuthClientSecret?: string;
-  googleOAuthRedirectUri?: string;
-  approvalTtlSeconds: number;
-  idempotencyTtlSeconds: number;
-  requestTimeoutMs: number;
-  maxRequestBytes: number;
-  operationStoreUrl: string;
-  tokenStorePath: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleRedirectUri?: string;
+  googleRefreshToken?: string;
+  googleAccessToken?: string;
+  googleTokenStorePath: string;
   tokenEncryptionKey?: string;
-  requestStateKey: string;
   localUserId: string;
-  discloseAccountEmail: boolean;
-  verifiedHostWriteGate: boolean;
-  allowMissingOAuth: boolean;
+  maxEmailBodyBytes: number;
+  maxDocAppendBytes: number;
+  requestTimeoutMs: number;
   httpHost: string;
   httpPort: number;
   publicBaseUrl?: string;
-  httpRequireHttps: boolean;
-  hostAuthIssuer?: string;
-  hostAuthAudience?: string;
-  hostAuthJwksUrl?: string;
-  hostAuthRequiredScopes: string[];
+  mcpAuthToken?: string;
+  allowMissingOAuth: boolean;
+  enableSend: boolean;
 }
 
 export class ConfigError extends Error {
@@ -52,100 +42,94 @@ export function loadLocalEnv(cwd = process.cwd()): void {
   process.loadEnvFile(envPath);
 }
 
+export function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost";
+}
+
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
   overrides: Partial<AppConfig> = {},
 ): AppConfig {
   const transport = parseTransport(env.MCP_TRANSPORT ?? "stdio");
-  const enabledTools = parseEnabledTools(env.ENABLED_TOOLS);
-  const allowMissingOAuth = parseBoolean(env.MCP_ALLOW_MISSING_OAUTH, false);
-
+  const railway = isRailwayEnv(env);
+  const vercel = isVercelEnv(env);
+  const remoteHost = railway || vercel;
   const config: AppConfig = {
-    serverName: env.MCP_SERVER_NAME?.trim() || "google-workspace-actions",
+    serverName: env.MCP_SERVER_NAME?.trim() || "google-workspace-mcp",
     transport,
     logLevel: parseLogLevel(env.LOG_LEVEL ?? "info"),
-    enabledTools,
-    gmailMcpUrl: env.GMAIL_MCP_URL?.trim() || "https://gmailmcp.googleapis.com/mcp/v1",
-    docsMcpUrl: env.DOCS_MCP_URL?.trim() || "https://docsmcp.googleapis.com/mcp/v1",
-    approvalTtlSeconds: parsePositiveInt(env.APPROVAL_TTL_SECONDS, 600, "APPROVAL_TTL_SECONDS"),
-    idempotencyTtlSeconds: parsePositiveInt(
-      env.IDEMPOTENCY_TTL_SECONDS,
-      86_400,
-      "IDEMPOTENCY_TTL_SECONDS",
-    ),
-    requestTimeoutMs: parsePositiveInt(env.REQUEST_TIMEOUT_MS, 30_000, "REQUEST_TIMEOUT_MS"),
-    maxRequestBytes: parsePositiveInt(env.MAX_REQUEST_BYTES, 1_048_576, "MAX_REQUEST_BYTES"),
-    operationStoreUrl: env.OPERATION_STORE_URL?.trim() || "sqlite:.data/operations.sqlite",
-    tokenStorePath: env.TOKEN_STORE_PATH?.trim() || ".data/tokens.enc.json",
-    requestStateKey:
-      env.REQUEST_STATE_KEY?.trim() ||
-      env.TOKEN_ENCRYPTION_KEY?.trim() ||
-      "dev-only-request-state-key-change-me!!",
+    googleTokenStorePath: env.GOOGLE_TOKEN_STORE_PATH?.trim() || ".data/tokens.enc.json",
     localUserId: env.LOCAL_USER_ID?.trim() || "local-user",
-    discloseAccountEmail: parseBoolean(env.DISCLOSE_ACCOUNT_EMAIL, false),
-    verifiedHostWriteGate: parseBoolean(env.VERIFIED_HOST_WRITE_GATE, false),
-    allowMissingOAuth,
-    httpHost: env.MCP_HTTP_HOST?.trim() || "127.0.0.1",
-    httpPort: parsePositiveInt(env.MCP_HTTP_PORT, 3000, "MCP_HTTP_PORT"),
-    httpRequireHttps: parseBoolean(env.MCP_HTTP_REQUIRE_HTTPS, transport === "http"),
-    hostAuthRequiredScopes: (env.HOST_AUTH_REQUIRED_SCOPES ?? "mcp")
-      .split(",")
-      .map((scope) => scope.trim())
-      .filter(Boolean),
-    ...optional("googleOAuthClientId", env.GOOGLE_OAUTH_CLIENT_ID),
-    ...optional("googleOAuthClientSecret", env.GOOGLE_OAUTH_CLIENT_SECRET),
-    ...optional("googleOAuthRedirectUri", env.GOOGLE_OAUTH_REDIRECT_URI),
+    maxEmailBodyBytes: parsePositiveInt(env.MAX_EMAIL_BODY_BYTES, 100_000, "MAX_EMAIL_BODY_BYTES"),
+    maxDocAppendBytes: parsePositiveInt(env.MAX_DOC_APPEND_BYTES, 100_000, "MAX_DOC_APPEND_BYTES"),
+    requestTimeoutMs: parsePositiveInt(env.REQUEST_TIMEOUT_MS, 30_000, "REQUEST_TIMEOUT_MS"),
+    httpHost:
+      env.MCP_HOST?.trim() ||
+      env.MCP_HTTP_HOST?.trim() ||
+      (remoteHost ? "0.0.0.0" : "127.0.0.1"),
+    httpPort: parsePositiveInt(env.PORT ?? env.MCP_PORT ?? env.MCP_HTTP_PORT, 3000, "PORT"),
+    allowMissingOAuth: parseBoolean(env.MCP_ALLOW_MISSING_OAUTH, false),
+    enableSend: parseBoolean(env.MCP_ENABLE_SEND, !vercel),
+    ...optional("googleClientId", env.GOOGLE_CLIENT_ID ?? env.GOOGLE_OAUTH_CLIENT_ID),
+    ...optional("googleClientSecret", env.GOOGLE_CLIENT_SECRET ?? env.GOOGLE_OAUTH_CLIENT_SECRET),
+    ...optional("googleRedirectUri", env.GOOGLE_REDIRECT_URI ?? env.GOOGLE_OAUTH_REDIRECT_URI),
+    ...optional("googleRefreshToken", env.GOOGLE_REFRESH_TOKEN),
+    ...optional("googleAccessToken", env.GOOGLE_ACCESS_TOKEN),
     ...optional("tokenEncryptionKey", env.TOKEN_ENCRYPTION_KEY),
-    ...optional("publicBaseUrl", env.MCP_PUBLIC_BASE_URL),
-    ...optional("hostAuthIssuer", env.HOST_AUTH_ISSUER),
-    ...optional("hostAuthAudience", env.HOST_AUTH_AUDIENCE),
-    ...optional("hostAuthJwksUrl", env.HOST_AUTH_JWKS_URL),
+    ...optional("mcpAuthToken", env.MCP_AUTH_TOKEN),
+    ...optional(
+      "publicBaseUrl",
+      env.MCP_PUBLIC_BASE_URL ?? railwayPublicBaseUrl(env) ?? vercelPublicBaseUrl(env),
+    ),
     ...overrides,
   };
 
-  validateConfig(config);
+  validateConfig(config, env);
   return config;
 }
 
-export function validateConfig(config: AppConfig): void {
+export function validateConfig(config: AppConfig, env: NodeJS.ProcessEnv = process.env): void {
   const missing: string[] = [];
+  const usesEnvRefreshToken = Boolean(config.googleRefreshToken);
+  const vercel = isVercelEnv(env);
+  const railway = isRailwayEnv(env);
 
-  if (!config.gmailMcpUrl.startsWith("https://") && !isLocalUrl(config.gmailMcpUrl)) {
-    throw new ConfigError("GMAIL_MCP_URL must be an HTTPS URL.");
-  }
-  if (!config.docsMcpUrl.startsWith("https://") && !isLocalUrl(config.docsMcpUrl)) {
-    throw new ConfigError("DOCS_MCP_URL must be an HTTPS URL.");
-  }
-  if (config.gmailMcpUrl.includes("/mcp/v1self")) {
-    throw new ConfigError("GMAIL_MCP_URL must use /mcp/v1. Send is unavailable on /mcp/v1self.");
+  if (vercel && config.allowMissingOAuth) {
+    throw new ConfigError("MCP_ALLOW_MISSING_OAUTH must be false on Vercel.");
   }
 
   if (!config.allowMissingOAuth) {
-    if (!config.googleOAuthClientId) missing.push("GOOGLE_OAUTH_CLIENT_ID");
-    if (!config.googleOAuthClientSecret) missing.push("GOOGLE_OAUTH_CLIENT_SECRET");
-    if (!config.googleOAuthRedirectUri) missing.push("GOOGLE_OAUTH_REDIRECT_URI");
-    if (!config.tokenEncryptionKey) missing.push("TOKEN_ENCRYPTION_KEY");
+    if (!config.googleClientId) missing.push("GOOGLE_CLIENT_ID");
+    if (!config.googleClientSecret) missing.push("GOOGLE_CLIENT_SECRET");
+    if (!config.googleRedirectUri) missing.push("GOOGLE_REDIRECT_URI");
+    if (!vercel && !usesEnvRefreshToken && !config.tokenEncryptionKey) {
+      missing.push("TOKEN_ENCRYPTION_KEY");
+    }
+  }
+
+  if (vercel) {
+    if (!config.mcpAuthToken) missing.push("MCP_AUTH_TOKEN");
+    if (!config.googleRefreshToken) missing.push("GOOGLE_REFRESH_TOKEN");
   }
 
   if (config.transport === "http") {
-    if (!config.publicBaseUrl) missing.push("MCP_PUBLIC_BASE_URL");
-    if (!config.hostAuthIssuer) missing.push("HOST_AUTH_ISSUER");
-    if (!config.hostAuthAudience) missing.push("HOST_AUTH_AUDIENCE");
-    if (!config.hostAuthJwksUrl) missing.push("HOST_AUTH_JWKS_URL");
-    if (!config.tokenEncryptionKey) missing.push("TOKEN_ENCRYPTION_KEY");
-    if (config.httpRequireHttps && config.publicBaseUrl && !config.publicBaseUrl.startsWith("https://")) {
-      throw new ConfigError("MCP_PUBLIC_BASE_URL must use HTTPS outside local development.");
+    const loopback = isLoopbackHost(config.httpHost) && !vercel && !railway;
+    if (!loopback) {
+      if (!config.mcpAuthToken) {
+        missing.push("MCP_AUTH_TOKEN");
+      }
+      if (!config.publicBaseUrl && !railway && !vercel) {
+        missing.push("MCP_PUBLIC_BASE_URL");
+      } else if (config.publicBaseUrl && !config.publicBaseUrl.startsWith("https://")) {
+        throw new ConfigError("MCP_PUBLIC_BASE_URL must use HTTPS for remote deployments.");
+      }
     }
   }
 
   if (missing.length > 0) {
     throw new ConfigError(
-      `Missing required configuration: ${missing.join(", ")}. See .env.example.`,
+      `Missing required configuration: ${[...new Set(missing)].join(", ")}. See .env.example.`,
     );
-  }
-
-  if (config.requestStateKey.length < 32) {
-    throw new ConfigError("REQUEST_STATE_KEY must be at least 32 characters.");
   }
 }
 
@@ -160,19 +144,7 @@ function parseLogLevel(value: string): LogLevel {
   if (value === "debug" || value === "info" || value === "warn" || value === "error") {
     return value;
   }
-  throw new ConfigError(`LOG_LEVEL must be debug, info, warn, or error.`);
-}
-
-function parseEnabledTools(value: string | undefined): ToolName[] {
-  if (!value || value.trim() === "") {
-    return [...ALL_TOOL_NAMES];
-  }
-  const requested = value.split(",").map((item) => item.trim()).filter(Boolean);
-  const unknown = requested.filter((item) => !ALL_TOOL_NAMES.includes(item as ToolName));
-  if (unknown.length > 0) {
-    throw new ConfigError(`ENABLED_TOOLS contains unknown tools: ${unknown.join(", ")}`);
-  }
-  return requested as ToolName[];
+  throw new ConfigError("LOG_LEVEL must be debug, info, warn, or error.");
 }
 
 function parseBoolean(value: string | undefined, fallback: boolean): boolean {
@@ -196,6 +168,21 @@ function optional<K extends string>(key: K, value: string | undefined): Partial<
   return trimmed ? ({ [key]: trimmed } as Partial<Record<K, string>>) : {};
 }
 
-function isLocalUrl(value: string): boolean {
-  return value.startsWith("http://127.0.0.1") || value.startsWith("http://localhost");
+function isRailwayEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.RAILWAY_ENVIRONMENT || env.RAILWAY_PUBLIC_DOMAIN || env.RAILWAY_PROJECT_ID);
+}
+
+export function isVercelEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.VERCEL === "1" || Boolean(env.VERCEL_URL?.trim());
+}
+
+function railwayPublicBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
+  const domain = env.RAILWAY_PUBLIC_DOMAIN?.trim();
+  return domain ? `https://${domain}` : undefined;
+}
+
+function vercelPublicBaseUrl(env: NodeJS.ProcessEnv): string | undefined {
+  const host = env.VERCEL_URL?.trim();
+  if (!host) return undefined;
+  return host.startsWith("https://") || host.startsWith("http://") ? host : `https://${host}`;
 }

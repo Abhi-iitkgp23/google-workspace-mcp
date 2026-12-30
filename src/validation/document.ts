@@ -1,61 +1,53 @@
 import * as z from "zod/v4";
-import { AppError } from "../observability/errors.js";
-import type { AppendSeparator, AppendTextInput } from "../types/contracts.js";
-import { formatZodError } from "./email.js";
+import { AppError } from "../errors/appError.js";
+import type { AppendDocumentInput } from "../types.js";
 
-export const appendTextSchema = z.strictObject({
-  document_id: z.string().min(1),
-  text: z.string().min(1).max(100_000),
-  tab_id: z.string().min(1).optional(),
-  separator: z.enum(["newline", "blank_line", "none"]).default("blank_line"),
-  idempotency_key: z.string().min(8).max(128),
+export const appendDocumentSchema = z.strictObject({
+  documentId: z.string().min(1).describe("Existing Google Doc ID."),
+  content: z.string().min(1).describe("Text to append. Appended exactly as provided by default."),
+  tabId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional Google Docs tab ID. If omitted, append to the first/default tab."),
+  ensureLeadingNewline: z
+    .boolean()
+    .default(false)
+    .describe("If true, prepend a newline when content does not already start with one."),
 });
 
-const DOCUMENT_URL =
-  /^https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)(?:\/.*)?$/;
-
-export function validateAppendTextInput(input: unknown): Required<Pick<AppendTextInput, "separator">> &
-  AppendTextInput {
-  const parsed = appendTextSchema.safeParse(input);
+export function validateAppendDocumentInput(
+  input: unknown,
+  limits: { maxDocAppendBytes: number },
+): AppendDocumentInput {
+  const parsed = appendDocumentSchema.safeParse(input);
   if (!parsed.success) {
-    throw new AppError("INVALID_ARGUMENT", formatZodError(parsed.error));
+    throw new AppError("INVALID_INPUT", formatZodError(parsed.error));
   }
 
-  const documentId = extractDocumentId(parsed.data.document_id);
+  const documentId = parsed.data.documentId.trim();
   if (!documentId) {
-    throw new AppError("INVALID_ARGUMENT", "document_id is missing or empty.");
+    throw new AppError("INVALID_INPUT", "documentId must not be empty.");
   }
-  if (parsed.data.text.trim().length === 0) {
-    throw new AppError("INVALID_ARGUMENT", "text must not be blank.");
+
+  const contentBytes = Buffer.byteLength(parsed.data.content, "utf8");
+  if (contentBytes > limits.maxDocAppendBytes) {
+    throw new AppError(
+      "PAYLOAD_TOO_LARGE",
+      `Document content exceeds the configured limit of ${limits.maxDocAppendBytes} bytes.`,
+    );
   }
 
   return {
-    ...parsed.data,
-    document_id: documentId,
-    separator: parsed.data.separator ?? "blank_line",
+    documentId,
+    content: parsed.data.content,
+    ...(parsed.data.tabId ? { tabId: parsed.data.tabId } : {}),
+    ensureLeadingNewline: parsed.data.ensureLeadingNewline,
   };
 }
 
-export function extractDocumentId(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  const urlMatch = DOCUMENT_URL.exec(trimmed);
-  if (urlMatch?.[1]) return urlMatch[1];
-  if (/^[a-zA-Z0-9_-]+$/.test(trimmed)) return trimmed;
-  return undefined;
-}
-
-export function separatorText(separator: AppendSeparator): string {
-  switch (separator) {
-    case "newline":
-      return "\n";
-    case "blank_line":
-      return "\n\n";
-    case "none":
-      return "";
-  }
-}
-
-export function documentUrl(documentId: string): string {
-  return `https://docs.google.com/document/d/${documentId}/edit`;
+function formatZodError(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
+    .join("; ");
 }

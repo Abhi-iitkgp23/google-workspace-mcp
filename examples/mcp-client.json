@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "google-workspace-mcp": {
+      "command": "node",
+      "args": ["/absolute/path/to/google-workspace-mcp/dist/mcp/transports/stdio.js"],
+      "env": {
+        "MCP_TRANSPORT": "stdio",
+        "LOG_LEVEL": "info"
+      }
+    }
+  }
+}

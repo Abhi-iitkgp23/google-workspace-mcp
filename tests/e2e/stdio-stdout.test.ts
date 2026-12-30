@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 
 describe("stdio transport", () => {
   it("fails startup with a helpful message when required config is missing", async () => {
-    const child = spawn(process.execPath, ["--import", "tsx", "src/server/transports/stdio.ts"], {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/mcp/transports/stdio.ts"], {
       env: {
         ...process.env,
         MCP_TRANSPORT: "stdio",
         MCP_ALLOW_MISSING_OAUTH: "false",
-        GOOGLE_OAUTH_CLIENT_ID: "",
-        GOOGLE_OAUTH_CLIENT_SECRET: "",
-        GOOGLE_OAUTH_REDIRECT_URI: "",
+        GOOGLE_CLIENT_ID: "",
+        GOOGLE_CLIENT_SECRET: "",
+        GOOGLE_REDIRECT_URI: "",
         TOKEN_ENCRYPTION_KEY: "",
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -24,7 +24,7 @@ describe("stdio transport", () => {
   });
 
   it("lists tools over stdio and keeps diagnostics off stdout", async () => {
-    const child = spawn(process.execPath, ["dist/server/transports/stdio.js"], {
+    const child = spawn(process.execPath, ["dist/mcp/transports/stdio.js"], {
       env: {
         ...process.env,
         MCP_TRANSPORT: "stdio",
@@ -35,6 +35,7 @@ describe("stdio transport", () => {
     });
     const stdoutChunks: Buffer[] = [];
     child.stdout.on("data", (chunk) => stdoutChunks.push(Buffer.from(chunk)));
+    await delay(400);
     child.stdin.write(
       `${JSON.stringify({
         jsonrpc: "2.0",
@@ -42,15 +43,15 @@ describe("stdio transport", () => {
         method: "initialize",
         params: {
           protocolVersion: "2025-11-25",
-          capabilities: { elicitation: { form: {} } },
+          capabilities: {},
           clientInfo: { name: "stdio-test", version: "1.0.0" },
         },
       })}\n`,
     );
-    await delay(300);
+    await waitFor(() => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":1'));
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
-    await delay(500);
+    await waitFor(() => Buffer.concat(stdoutChunks).toString("utf8").includes('"id":2'));
     child.kill();
     const stdout = Buffer.concat(stdoutChunks).toString("utf8");
     const messages = stdout
@@ -62,8 +63,7 @@ describe("stdio transport", () => {
     expect(tools).toEqual([
       "gmail_create_draft",
       "gmail_send_email",
-      "google_docs_append_text",
-      "google_workspace_connection_status",
+      "google_docs_append_content",
     ]);
     expect(stdout).not.toContain('"level":');
   });
@@ -71,6 +71,16 @@ describe("stdio transport", () => {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error("Timed out waiting for stdio MCP response.");
+    }
+    await delay(50);
+  }
 }
 
 function readAll(stream: NodeJS.ReadableStream): Promise<string> {

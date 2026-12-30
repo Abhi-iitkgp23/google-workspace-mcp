@@ -1,56 +1,39 @@
-import { createMemoryApprovalService } from "../src/approvals/approval-service.js";
-import { createMemoryTokenStore } from "../src/auth/token-store.js";
+import { createMemoryTokenStore } from "../src/auth/tokenStore.js";
 import type { AppConfig } from "../src/config/env.js";
-import { createMemoryOperationStore } from "../src/idempotency/operation-store.js";
-import { createLogger } from "../src/observability/logger.js";
-import type { DocsProvider } from "../src/providers/docs-provider.js";
-import type { GmailProvider } from "../src/providers/gmail-provider.js";
-import type { ServerDeps } from "../src/server/deps.js";
-import type { GoogleCredentialSet } from "../src/types/contracts.js";
-import { ALL_TOOL_NAMES } from "../src/types/contracts.js";
+import { createLogger } from "../src/logging/logger.js";
+import type { ServerDeps } from "../src/mcp/deps.js";
+import type { GoogleCredentials, GoogleDocsService, GmailService } from "../src/types.js";
 
 export function testConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
-    serverName: "google-workspace-actions",
+    serverName: "google-workspace-mcp",
     transport: "stdio",
     logLevel: "error",
-    enabledTools: [...ALL_TOOL_NAMES],
-    gmailMcpUrl: "https://gmailmcp.googleapis.com/mcp/v1",
-    docsMcpUrl: "https://docsmcp.googleapis.com/mcp/v1",
-    googleOAuthClientId: "test-client",
-    googleOAuthClientSecret: "test-secret",
-    googleOAuthRedirectUri: "http://127.0.0.1:8765/oauth/callback",
-    approvalTtlSeconds: 600,
-    idempotencyTtlSeconds: 86400,
-    requestTimeoutMs: 5000,
-    maxRequestBytes: 1_048_576,
-    operationStoreUrl: "sqlite:.data/test.sqlite",
-    tokenStorePath: ".data/test-tokens.json",
+    googleClientId: "test-client",
+    googleClientSecret: "test-secret",
+    googleRedirectUri: "http://127.0.0.1:8765/oauth/callback",
+    googleTokenStorePath: ".data/test-tokens.json",
     tokenEncryptionKey: "a".repeat(64),
-    requestStateKey: "test-request-state-key-32-bytes!!",
     localUserId: "user-1",
-    discloseAccountEmail: true,
-    verifiedHostWriteGate: false,
-    allowMissingOAuth: true,
+    maxEmailBodyBytes: 100_000,
+    maxDocAppendBytes: 100_000,
+    requestTimeoutMs: 5000,
     httpHost: "127.0.0.1",
     httpPort: 3000,
-    publicBaseUrl: "http://127.0.0.1:3000",
-    httpRequireHttps: false,
-    hostAuthRequiredScopes: ["mcp"],
+    allowMissingOAuth: true,
+    enableSend: true,
     ...overrides,
   };
 }
 
-export function connectedCredentials(userId = "user-1"): GoogleCredentialSet {
+export function connectedCredentials(principal = "user-1"): GoogleCredentials {
   return {
-    userId,
+    principal,
     accessToken: "ya29.test-token",
     refreshToken: "refresh-token",
     expiryDate: Date.now() + 3_600_000,
     scopes: [
-      "email",
-      "https://www.googleapis.com/auth/gmail.drafts.create",
-      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/gmail.compose",
       "https://www.googleapis.com/auth/documents",
     ],
     tokenType: "Bearer",
@@ -59,62 +42,49 @@ export function connectedCredentials(userId = "user-1"): GoogleCredentialSet {
 }
 
 export function createFakeDeps(options?: {
-  gmail?: Partial<GmailProvider>;
-  docs?: Partial<DocsProvider>;
+  gmail?: Partial<GmailService>;
+  docs?: Partial<GoogleDocsService>;
   connected?: boolean;
-  userId?: string;
+  principal?: string;
   config?: Partial<AppConfig>;
 }): ServerDeps & {
-  calls: { drafts: number; sends: number; reads: number; appends: number };
+  calls: { drafts: number; sends: number; appends: number };
+  logs: string[];
 } {
-  const userId = options?.userId ?? "user-1";
-  const calls = { drafts: 0, sends: 0, reads: 0, appends: 0 };
+  const principal = options?.principal ?? "user-1";
+  const calls = { drafts: 0, sends: 0, appends: 0 };
   const logs: string[] = [];
   const tokenStore = createMemoryTokenStore(
-    options?.connected === false ? [] : [connectedCredentials(userId)],
+    options?.connected === false ? [] : [connectedCredentials(principal)],
   );
 
-  const gmailProvider: GmailProvider = {
+  const gmail: GmailService = {
     async createDraft() {
       calls.drafts += 1;
-      return {
-        kind: "complete",
-        value: { draftId: "draft-1", threadId: "thread-1", url: "https://mail.google.com/draft-1" },
-      };
+      return { draftId: "draft-1", threadId: "thread-1" };
     },
     async sendEmail() {
       calls.sends += 1;
-      return {
-        kind: "complete",
-        value: {
-          messageId: "msg-1",
-          threadId: "thread-1",
-          sender: "tester@example.com",
-          timestamp: "2026-12-29T00:00:00Z",
-          url: "https://mail.google.com/msg-1",
-        },
-      };
+      return { messageId: "msg-1", threadId: "thread-1" };
     },
     ...options?.gmail,
   };
 
-  const docsProvider: DocsProvider = {
-    async readDocument() {
-      calls.reads += 1;
-      return {
-        kind: "complete",
-        value: { documentId: "doc-1", title: "Test", revisionId: "rev-1", tabIds: [] },
-      };
-    },
-    async appendText() {
+  const docs: GoogleDocsService = {
+    async appendContent(input) {
       calls.appends += 1;
-      return { kind: "complete", value: { documentId: "doc-1", revisionId: "rev-2" } };
+      return {
+        documentId: input.documentId,
+        charactersAppended: [...input.content].length,
+        revisionId: "rev-2",
+      };
     },
     ...options?.docs,
   };
 
   return {
     calls,
+    logs,
     config: testConfig(options?.config),
     logger: createLogger({
       level: "debug",
@@ -122,41 +92,50 @@ export function createFakeDeps(options?: {
     }),
     tokenStore,
     googleOAuth: {
-      scopesForEnabledTools: () => connectedCredentials().scopes,
+      scopes: () => connectedCredentials().scopes,
       getValidCredentials: async (id) => {
         const stored = await tokenStore.get(id);
         if (!stored) {
-          const { AppError } = await import("../src/observability/errors.js");
-          throw new AppError("AUTH_REQUIRED", "No Google account is connected for this user.");
+          const { AppError } = await import("../src/errors/appError.js");
+          throw new AppError(
+            "GOOGLE_AUTH_REQUIRED",
+            "Google authorization is required before this action can be completed.",
+          );
         }
         return stored;
       },
-      authorizationUrl: () => "https://example.com",
-      exchangeCode: async () => connectedCredentials(userId),
+      createAuthClient: async () => {
+        throw new Error("createAuthClient is not used in unit tests");
+      },
+      runLoopbackConsent: async () => connectedCredentials(principal),
       disconnect: async (id) => tokenStore.delete(id),
-      runLoopbackConsent: async () => connectedCredentials(userId),
     },
-    approvalService: createMemoryApprovalService(),
-    operationStore: createMemoryOperationStore(),
-    gmailProvider,
-    docsProvider,
-    principal: { userId, discloseEmail: true },
+    credentials: {
+      getGoogleCredentials: async (id) => {
+        const stored = await tokenStore.get(id ?? principal);
+        if (!stored) {
+          const { AppError } = await import("../src/errors/appError.js");
+          throw new AppError(
+            "GOOGLE_AUTH_REQUIRED",
+            "Google authorization is required before this action can be completed.",
+          );
+        }
+        return stored;
+      },
+    },
+    gmail,
+    docs,
+    principal,
   };
 }
 
-export const sampleDraft = {
+export const sampleEmail = {
   to: ["recipient@example.com"],
   subject: "Hello",
-  body_text: "Body text",
-};
-
-export const sampleSend = {
-  ...sampleDraft,
-  idempotency_key: "send-key-1",
+  body: "Body text",
 };
 
 export const sampleAppend = {
-  document_id: "doc-1",
-  text: "Appended note",
-  idempotency_key: "append-key-1",
+  documentId: "doc-1",
+  content: "Appended note",
 };

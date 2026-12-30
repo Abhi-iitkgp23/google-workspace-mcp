@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.data/
+tests/
+docs/
+coverage/
+*.log
+client_secret*.json
+credentials.json
+oauth-client*.json
+token.json
+tokens.json
